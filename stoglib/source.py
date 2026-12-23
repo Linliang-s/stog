@@ -17,6 +17,16 @@ DEFAULT = {
     "local": [],
 }
 
+TEMPLATES = ("default", "spring-boot", "maven", "gradle", "node", "python")
+SECRET_MARKERS = (
+    b"BEGIN PRIVATE KEY", b"BEGIN RSA PRIVATE KEY", b"BEGIN OPENSSH PRIVATE KEY",
+    b"BEGIN EC PRIVATE KEY", b"AKIA",
+)
+SECRET_NAMES = (
+    "secret", "secrets", "credential", "credentials", "passwd", "password",
+    ".jks", "keystore", "id_rsa", "id_ed25519",
+)
+
 
 def matches(name, patterns):
     for pat in patterns:
@@ -29,8 +39,11 @@ def matches(name, patterns):
 
 
 class Rules:
-    def __init__(self, path=None):
-        user = json.loads(path.read_text(encoding="utf8")) if path else {}
+    def __init__(self, path=None, data=None):
+        if data is not None:
+            user = data
+        else:
+            user = json.loads(path.read_text(encoding="utf8")) if path else {}
         if not isinstance(user, dict) or set(user) - DEFAULT.keys():
             raise Error("配置必须是 JSON 对象，只能包含 " + ", ".join(DEFAULT))
         self.data = {**DEFAULT, **user}
@@ -162,3 +175,43 @@ class Scan:
             kind = ("排除" if self.rules.excluded(name) else
                     "保护" if name in self.protected else "变更")
             print(f"  {kind}  {name}")
+
+
+def template_path(name):
+    if name not in TEMPLATES:
+        raise Error("未知模板 " + name + "，可用：" + ", ".join(TEMPLATES))
+    if name == "default":
+        return None
+    return Path(__file__).resolve().parent / "templates" / f"{name}.json"
+
+
+def load_template(name):
+    path = template_path(name)
+    if path is None:
+        return dict(DEFAULT)
+    if not path.is_file():
+        raise Error(f"缺少模板文件 {path}")
+    return json.loads(path.read_text(encoding="utf8"))
+
+
+def looks_secret_name(name):
+    lowered = name.casefold()
+    base = lowered.split("/")[-1]
+    return any(token in base for token in SECRET_NAMES)
+
+
+def looks_secret_content(path):
+    try:
+        data = path.read_bytes()[:8192]
+    except OSError:
+        return False
+    return any(marker in data for marker in SECRET_MARKERS)
+
+
+def suspicious(root, names):
+    hits = []
+    for name in names:
+        path = root / name
+        if looks_secret_name(name) or (path.is_file() and looks_secret_content(path)):
+            hits.append(name)
+    return hits

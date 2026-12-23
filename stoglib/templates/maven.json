@@ -1,0 +1,11 @@
+{
+  "exclude": [
+    ".DS_Store", ".idea/", ".vscode/", ".env", ".env.*",
+    "*.p12", "*.pfx", "*.pem", "*.key", "id_rsa", "id_ed25519",
+    "target/", "logs/", "*.log"
+  ],
+  "include": [],
+  "protect": [],
+  "protect_changelists": ["out"],
+  "local": []
+}

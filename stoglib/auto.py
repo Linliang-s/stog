@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 
 from .apply import execute, plan
 from .common import Error, git, lock, save
@@ -28,6 +29,13 @@ def configure(subs):
                            help="每轮结束后的间隔秒数，默认 60")
     commands.add_parser("status", help="查看运行状态和最近一轮结果")
     commands.add_parser("stop", help="当前轮次安全结束后停止")
+    inst = commands.add_parser("install", help="写入开机启动配置，默认只生成文件")
+    inst.add_argument("--local", action="store_true", help="只用本地 SVN，跳过 svn update")
+    inst.add_argument("--branch", metavar="NAME", help="自动回写指定本地分支")
+    inst.add_argument("--interval", type=int, default=60, metavar="SECONDS",
+                      help="每轮结束后的间隔秒数，默认 60")
+    inst.add_argument("--load", action="store_true", help="写入后立即加载启动项")
+    commands.add_parser("uninstall", help="移除开机启动配置")
 
 
 def tip_of(b, branch):
@@ -90,6 +98,111 @@ def running(b):
 
 def now():
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def log_path(b):
+    return b.meta / "auto.log"
+
+
+def append_log(b, line):
+    path = log_path(b)
+    with path.open("a", encoding="utf8") as stream:
+        stream.write(line.rstrip() + "\n")
+
+
+def service_id(b):
+    token = "".join(ch if ch.isalnum() else "-" for ch in str(b.repo))[-40:]
+    return f"stog.{token or 'mirror'}"
+
+
+def run_command(b, args):
+    command = [sys.executable, str(Path(sys.argv[0]).resolve()), "-C", str(b.repo),
+               "auto", "run", "--interval", str(args.interval)]
+    if args.local:
+        command.append("--local")
+    if args.branch:
+        command.extend(["--branch", args.branch])
+    return command
+
+
+def launchd_path(b):
+    return Path.home() / "Library/LaunchAgents" / f"{service_id(b)}.plist"
+
+
+def systemd_path(b):
+    return Path.home() / ".config/systemd/user" / f"{service_id(b)}.service"
+
+
+def write_service(b, args):
+    command = run_command(b, args)
+    log = log_path(b)
+    if sys.platform == "darwin":
+        path = launchd_path(b)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        args_xml = "\n".join(f"    <string>{escape(str(item))}</string>" for item in command)
+        path.write_text(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+            "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\">\n<dict>\n"
+            f"  <key>Label</key>\n  <string>{escape(service_id(b))}</string>\n"
+            "  <key>ProgramArguments</key>\n  <array>\n"
+            f"{args_xml}\n"
+            "  </array>\n"
+            f"  <key>WorkingDirectory</key>\n  <string>{escape(str(b.repo))}</string>\n"
+            "  <key>RunAtLoad</key>\n  <true/>\n"
+            "  <key>KeepAlive</key>\n  <false/>\n"
+            f"  <key>StandardOutPath</key>\n  <string>{escape(str(log))}</string>\n"
+            f"  <key>StandardErrorPath</key>\n  <string>{escape(str(log))}</string>\n"
+            "</dict>\n</plist>\n",
+            encoding="utf8")
+        return path, ["launchctl", "load", str(path)], ["launchctl", "unload", str(path)]
+    if sys.platform.startswith("linux"):
+        path = systemd_path(b)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "[Unit]\nDescription=stog auto sync\n\n"
+            "[Service]\n"
+            f"WorkingDirectory={b.repo}\n"
+            f"ExecStart={' '.join(json.dumps(item) for item in command)}\n"
+            f"StandardOutput=append:{log}\n"
+            f"StandardError=append:{log}\n"
+            "Restart=no\n\n"
+            "[Install]\nWantedBy=default.target\n",
+            encoding="utf8")
+        return path, ["systemctl", "--user", "enable", "--now", path.name], [
+            "systemctl", "--user", "disable", "--now", path.name]
+    raise Error("开机启动目前支持 macOS 和 Linux")
+
+
+def install(b, args):
+    path, load, _ = write_service(b, args)
+    print(f"已写入启动配置  {path}")
+    print("日志  " + str(log_path(b)))
+    if not args.load:
+        print("加载命令  " + " ".join(load))
+        return
+    result = subprocess.run(load, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise Error("加载启动项失败\n" + (result.stderr or result.stdout).decode(errors="replace"))
+    print("已加载启动项")
+
+
+def uninstall(b):
+    if sys.platform == "darwin":
+        path = launchd_path(b)
+        unload = ["launchctl", "unload", str(path)]
+    elif sys.platform.startswith("linux"):
+        path = systemd_path(b)
+        unload = ["systemctl", "--user", "disable", "--now", path.name]
+    else:
+        raise Error("开机启动目前支持 macOS 和 Linux")
+    if path.exists():
+        subprocess.run(unload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        path.unlink()
+        print(f"已移除启动配置  {path}")
+        return
+    print("没有已安装的启动配置")
 
 
 def read_state(b):
@@ -160,7 +273,11 @@ def serve(b, args):
             details = report.getvalue().strip()[-3000:]
             state.update(time=now(), phase=phase, result=result[:1800], details=details)
             save(path, state)
-            print(f"{state['time']}  {result}", flush=True)
+            line = f"{state['time']}  {result}"
+            append_log(b, line)
+            if details:
+                append_log(b, details)
+            print(line, flush=True)
             deadline = time.monotonic() + args.interval
             while not stopping and not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.2)
@@ -173,25 +290,23 @@ def serve(b, args):
 def start(b, args):
     if running(b):
         raise Error("此镜像已有同步任务，请先执行 stog auto stop")
-    command = [sys.executable, str(Path(sys.argv[0]).resolve()), "-C", str(b.repo),
-               "auto", "run", "--interval", str(args.interval)]
-    if args.local:
-        command.append("--local")
-    if args.branch:
-        command.extend(["--branch", args.branch])
+    command = run_command(b, args)
+    log = log_path(b).open("a", encoding="utf8")
     proc = subprocess.Popen(command, cwd=b.repo, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdout=log, stderr=log,
                             start_new_session=True)
+    log.close()
     deadline = time.monotonic() + 10
     while proc.poll() is None:
         if read_state(b).get("pid") == proc.pid and running(b):
             print(f"自动同步已启动，PID {proc.pid}，间隔 {args.interval} 秒")
-            print("回写到 SVN 工作副本的分支 " + args.branch if args.branch else "仅同步 SVN → Git main")
+            print(("回写到 SVN 工作副本的分支 " + args.branch) if args.branch
+                  else "仅同步 SVN → Git main")
             return
         if time.monotonic() > deadline:
             raise Error("等待后台启动超时，请用 stog auto status 核对状态")
         time.sleep(0.05)
-    raise Error("未能启动后台任务，请使用 stog auto run 查看错误")
+    raise Error("未能启动后台任务，请查看 " + str(log_path(b)) + " 或使用 stog auto run")
 
 
 def dispatch(b, args):
@@ -199,16 +314,22 @@ def dispatch(b, args):
         return status(b)
     if args.action == "stop":
         return stop(b)
+    if args.action == "uninstall":
+        return uninstall(b)
     if getattr(args, "interval", 60) < 1:
         raise Error("同步间隔至少为 1 秒")
     if args.branch is not None:
         tip_of(b, args.branch)
+    if args.action == "install":
+        return install(b, args)
     if args.action == "start":
         return start(b, args)
     with lease(b) as available:
         if not available:
             raise Error("此镜像已有同步任务，请先执行 stog auto stop")
         if args.action == "once":
-            print(cycle(b, args, {}))
+            result = cycle(b, args, {})
+            append_log(b, now() + "  " + result)
+            print(result)
         else:
             serve(b, args)

@@ -1,0 +1,12 @@
+{
+  "exclude": [
+    ".DS_Store", ".idea/", ".vscode/", ".env", ".env.*",
+    "*.p12", "*.pfx", "*.pem", "*.key", "id_rsa", "id_ed25519",
+    "node_modules/", "dist/", "coverage/", "logs/", "*.log",
+    ".npmrc", ".yarnrc"
+  ],
+  "include": [],
+  "protect": [],
+  "protect_changelists": ["out"],
+  "local": []
+}

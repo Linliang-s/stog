@@ -29,23 +29,27 @@
 
     cd ~/work
     stog config --default > app.rules.json
+    # 也可以先输出内置模板：stog config --template spring-boot
     # 根据实际项目编辑 app.rules.json，保存在工作副本之外
     stog init app --config app.rules.json --dry-run --list
     stog init app --config app.rules.json
+    # 或直接使用模板：stog init app --template spring-boot
     cd app-git
     stog status
 
-默认创建同级 app-git。也可以用 stog init app ~/mirrors/app 指定一个尚不存在的新目录。从 Git 镜像或它的任意工作树中可直接运行 stog。从其他目录使用 stog -C ~/mirrors/app status。使用默认镜像路径时也能从 SVN 根目录运行 status 或 pull。
+默认创建同级 app-git。也可以用 stog init app ~/mirrors/app 指定一个尚不存在的新目录。初始化成功后会在 ~/.config/stog/mirrors.json 记下工作副本和镜像的对应关系。从 Git 镜像、它的任意工作树、SVN 根目录或 SVN 子目录都可以运行 stog。找不到记录时仍可用 stog -C ~/mirrors/app status。
 
 ### 每个任务一个工作树
 
     cd ~/work/app-git
     stog pull
-    git worktree add -b feature/login ../app-login main
-    git worktree add -b fix/export ../app-export main
+    stog worktree add ../app-login -b feature/login
+    stog worktree add ../app-export -b fix/export
     cd ../app-login
     stog hydrate --dry-run
     stog hydrate
+
+也可以继续手动执行 git worktree add。stog worktree add 会从 main 创建工作树，并默认 hydrate。
 
 将 app-login 和 app-export 分别交给 IDE 或 AI 工具。hydrate 是可选操作，只复制 local 配置中列出的文件。各工作树共享 Git 提交和分支，不共享未提交的修改。保持镜像主目录的 main 干净。可以让支持原生 Worktree 的工具直接在镜像上创建工作树。
 
@@ -120,12 +124,22 @@
 
 once 立即执行一轮，run 在前台持续运行。两者和 start 接受相同的 --branch 和 --local 选项。once 也会实际同步。预览回写请用 stog diff。前台按 Ctrl+C 或在另一终端执行 stog auto stop，等待当前操作结束后退出。若 SVN 响应慢，停止请求可能需要稍后生效。停止不会撤销已完成的更新或回写。
 
-后台任务可以在终端关闭后继续运行，重启电脑后需重新启动。运行状态和最近一轮摘要写在 .git/stog/auto.json，各分支处理进度保存在 .git/stog/auto-cursors.json。保留这些本地元数据，任务分支建议使用唯一名称。未变化的文件会复用进程内的文件状态缓存。调整过滤规则前先停掉后台任务，核对配置后再启动。不要同时在另一个客户端执行 SVN 更新。
+后台任务可以在终端关闭后继续运行。每轮结果会追加到 .git/stog/auto.log。运行状态和最近一轮摘要写在 .git/stog/auto.json，各分支处理进度保存在 .git/stog/auto-cursors.json。保留这些本地元数据，任务分支建议使用唯一名称。未变化的文件会复用进程内的文件状态缓存。调整过滤规则前先停掉后台任务，核对配置后再启动。不要同时在另一个客户端执行 SVN 更新。
+
+重启电脑后需要重新启动自动同步。可以先写入启动配置，确认后再加载：
+
+    stog auto install --local --interval 60
+    stog auto install --local --interval 60 --load
+    stog auto uninstall
+
+install 默认只生成 macOS LaunchAgent 或 Linux systemd 用户服务文件，不会立刻启动。
 
 ## Spring Boot 配置示例
 
-假设工作副本是 ../app，可以先检查 [Spring Boot 示例配置](examples/spring-boot.json) 筛选出的文件。
+假设工作副本是 ../app，可以先检查内置模板或 [Spring Boot 示例配置](examples/spring-boot.json) 筛选出的文件。可用模板：spring-boot、maven、gradle、node、python。
 
+    stog config --template spring-boot
+    ./stog init ../app --template spring-boot --dry-run --list
     ./stog init ../app --config examples/spring-boot.json --dry-run --list
 
 示例排除编译产物、日志和环境配置，并将未纳管的 AGENTS.md 作为只读上下文。默认从 SVN 工作副本复制 application-local.properties 的操作只会在运行 stog hydrate 时发生。如果你的项目没有这个文件，请修改配置中的 local 数组或设为空数组。
@@ -153,9 +167,11 @@ once 立即执行一轮，run 在前台持续运行。两者和 start 接受相�
 - 回写取任务提交与受管基线的共同祖先，按路径比较基线、当前 SVN 文件和任务内容。双方修改同一文本文件时调用 git merge-file 做三方合并。已有本地修改可能与任务改动合并到同一文件，提交前需要逐个检查。
 - 在写入前检查整批改动。重叠修改、二进制双方修改、删除本地已改文件、未纳管文件重名等冲突会阻止整批写入。先在原工作副本处理分歧并同步，再在任务分支解决冲突。无强制覆盖模式。
 - 当前规则和任务基线记录的只读路径均生效。移出 out 不会自动解除旧基线的保护。若需要修改受保护文件，单独人工处理。
-- 每个镜像通过 .git/stog/lock 串行执行写入。执行时请停止其他进程对同一工作副本的写操作。执行失败会尝试反向撤销本次写入，保留原有改动。文件系统与 SVN 不提供跨文件原子事务，断电或强制终止后请先核对 svn status 和 svn diff，确认没有运行中的 stog 才清理残留锁。
+- 每个镜像通过 .git/stog/lock 串行执行写入。锁文件记录 PID；若该进程已退出，下一次写入会自动清理残留锁。执行时请停止其他进程对同一工作副本的写操作。执行失败会尝试反向撤销本次写入，保留原有改动。文件系统与 SVN 不提供跨文件原子事务，断电或强制终止后请先运行 stog doctor，并核对 svn status 和 svn diff。
 - 不同步空目录、SVN 属性、锁、分支或标签。请使用完整独立工作副本。暂不支持 externals、切换路径、符号链接、Git 子模块和仅修改可执行权限。文件内容比较按工作副本实际字节进行。大型二进制变更会占用相应内存。
 - 不要将镜像推送到未经批准的远程服务。镜像中的本地路径、保护信息和配置位于 .git/stog，普通 git clone 不会复制它们。需要换位置或换 SVN 分支时建议重新建镜像，保留旧仓库直至任务处理完毕。
+
+初始化预览会提示疑似密钥或凭据文件，但不会代替人工检查。初始化或日常使用中可用 `stog doctor` 检查工具版本、镜像、工作副本、锁和自动同步状态。
 
 ## 验证
 
