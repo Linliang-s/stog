@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stog"
+version = "0.2.0"
+description = "Local SVN working copy to Git worktree bridge"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+stog = "stoglib.cli:main"
+
+[tool.setuptools]
+packages = ["stoglib"]

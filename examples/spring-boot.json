@@ -1,0 +1,14 @@
+{
+  "exclude": [
+    ".DS_Store", ".idea/", ".vscode/", ".env", ".env.*",
+    "*.p12", "*.pfx", "*.pem", "*.key", "id_rsa", "id_ed25519",
+    "target/", "build/", "logs/", "*.log",
+    "src/main/resources/application-*.properties",
+    "src/main/resources/application-*.yml",
+    "src/main/resources/application-*.yaml"
+  ],
+  "include": ["AGENTS.md"],
+  "protect": [],
+  "protect_changelists": ["out"],
+  "local": ["src/main/resources/application-local.properties"]
+}
