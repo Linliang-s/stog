@@ -347,3 +347,80 @@ class Integration(unittest.TestCase):
         self.cmd(self.wc, "svn", "revert", "hello")
         self.assertIn("没有新提交", self.stog("auto", "once", "--branch", "task", "--local"))
         self.assertEqual((self.wc / "hello").read_text(), TEXT)
+
+    def test_stale_lock_and_doctor(self):
+        self.start()
+        sleeper = subprocess.Popen(["sleep", "30"])
+        pid = sleeper.pid
+        sleeper.kill()
+        sleeper.wait()
+        lock = self.repo / ".git/stog/lock"
+        lock.write_text(str(pid))
+        self.assertIn("残留锁", self.stog("doctor", fail=True))
+        self.assertIn("没有变化", self.stog("pull", "--local"))
+        self.assertFalse(lock.exists())
+        self.assertIn("检查完成", self.stog("doctor"))
+
+    def test_locate_from_svn_subdir_and_custom_dest(self):
+        self.cmd(self.wc, "svn", "revert", "pom.xml")
+        nested = self.wc / "src"
+        nested.mkdir()
+        repo = self.home / "elsewhere"
+        self.stog("init", self.wc, repo, cwd=self.home)
+        self.assertIn("基线", self.stog("status", cwd=self.wc))
+        self.assertIn("基线", self.stog("status", cwd=nested))
+        self.assertIn("基线", self.stog("status", cwd=repo))
+
+    def test_init_cleans_failed_destination(self):
+        from types import SimpleNamespace
+        from stoglib.bridge import init
+        from stoglib.common import Error
+        args = SimpleNamespace(source=".", dest=None, config=self.rules,
+                               list=False, dry_run=False, rules=None)
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            with patch("stoglib.bridge.Bridge.snapshot", side_effect=Error("boom")):
+                with self.assertRaisesRegex(Error, "boom"):
+                    init(self.wc, args)
+        self.assertFalse(self.repo.exists())
+
+    def test_worktree_template_and_secret_hint(self):
+        self.cmd(self.wc, "svn", "revert", "pom.xml")
+        (self.wc / "credentials.txt").write_text("BEGIN PRIVATE KEY\nnot-a-real-key\n")
+        self.cmd(self.wc, "svn", "add", "credentials.txt")
+        self.cmd(self.wc, "svn", "ci", "-m", "key")
+        output = self.stog("init", "--config", self.rules, "--dry-run", "--list", cwd=self.wc)
+        self.assertIn("可疑", output)
+        self.assertIn("credentials.txt", output)
+        self.cmd(self.wc, "svn", "delete", "credentials.txt")
+        self.cmd(self.wc, "svn", "ci", "-m", "drop key")
+        self.start()
+        dest = self.home / "login"
+        self.stog("worktree", "add", dest, "-b", "feature/login", cwd=self.repo)
+        self.assertEqual((dest / "config").read_text(), "secret")
+        self.assertIn("node_modules/", self.stog("config", "--template", "node", cwd=self.home))
+        self.assertIn("target/", self.stog("config", "--template", "maven", cwd=self.home))
+
+    def test_prune_unused_guards(self):
+        self.cmd(self.wc, "svn", "revert", "pom.xml")
+        self.stog("init", "--config", self.rules, cwd=self.wc)
+        meta = self.repo / ".git/stog"
+        first = self.cmd(self.repo, "git", "rev-parse", "refs/stog/base").strip()
+        self.assertTrue((meta / f"{first}.json").exists())
+        (self.wc / "hello").write_text("next\n")
+        self.cmd(self.wc, "svn", "ci", "-m", "next", "hello")
+        self.stog("pull", "--local", cwd=self.repo)
+        second = self.cmd(self.repo, "git", "rev-parse", "refs/stog/base").strip()
+        self.assertNotEqual(first, second)
+        self.assertFalse((meta / f"{first}.json").exists())
+        self.assertTrue((meta / f"{second}.json").exists())
+
+    def test_auto_log_and_install_file(self):
+        self.start()
+        self.stog("auto", "once", "--local")
+        log = self.repo / ".git/stog/auto.log"
+        self.assertTrue(log.exists())
+        self.assertIn("main", log.read_text())
+        output = self.stog("auto", "install", "--local", "--interval", "30", cwd=self.repo)
+        self.assertIn("已写入启动配置", output)
+        self.stog("auto", "uninstall", cwd=self.repo)
+        self.assertIn("没有已安装的启动配置", self.stog("auto", "uninstall", cwd=self.repo))

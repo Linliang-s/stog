@@ -1,0 +1,12 @@
+{
+  "exclude": [
+    ".DS_Store", ".idea/", ".vscode/", ".env", ".env.*",
+    "*.p12", "*.pfx", "*.pem", "*.key", "id_rsa", "id_ed25519",
+    ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/",
+    ".mypy_cache/", "dist/", "build/", "*.egg-info/", "logs/", "*.log"
+  ],
+  "include": [],
+  "protect": [],
+  "protect_changelists": ["out"],
+  "local": []
+}

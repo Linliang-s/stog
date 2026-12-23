@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stog"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Local SVN working copy to Git worktree bridge"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
@@ -17,3 +17,9 @@ stog = "stoglib.cli:main"
 
 [tool.setuptools]
 packages = ["stoglib"]
+
+[tool.setuptools.dynamic]
+version = {attr = "stoglib.__version__"}
+
+[tool.setuptools.package-data]
+stoglib = ["templates/*.json"]
