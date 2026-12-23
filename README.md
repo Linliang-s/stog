@@ -1,5 +1,7 @@
 # stog
 
+[![MIT + NO CLAUDE (MITNC-1.0)](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 在本机用 Git 分支和 Worktree 开发，在原来的 SVN 工作副本里审核、提交。适合有现成 SVN 工作副本，想用 Git 工具或并行开发多个任务的团队成员。
 
 - SVN 工作副本继续归 SVN 管理。stog 在旁边新建一个独立 Git 仓库，不在 SVN 目录内创建 .git。
@@ -160,3 +162,9 @@ once 立即执行一轮，run 在前台持续运行。两者和 start 接受相�
     python3 -m unittest discover -s tests -v
 
 测试需要 svnadmin。测试创建临时 file:// SVN 仓库和 Git 工作树，覆盖真实更新、并发修改、回写、保护、冲突及回滚，不需要公司服务器。
+
+## 许可证
+
+stog 采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 源码可用许可证。第 2 条将 Anthropic 及条款中列明的相关方排除在授权范围之外。复制或分发时，请保留版权声明、许可声明和第 2 条的完整内容。
+
+本许可适用于 stog 本身，不会改变用 stog 同步的项目原有的许可条款。
